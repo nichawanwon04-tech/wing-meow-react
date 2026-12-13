@@ -235,13 +235,15 @@ export default function App() {
   }
   async function submitOrder(event) {
     event.preventDefault();
-    const order = { buyer, payment, coupon: coupon || null, items: cart, subtotal, shipping, discount, total, createdAt: new Date().toISOString() };
+    const orderNumber = `WM-${new Date().toISOString().slice(0, 10).replaceAll('-', '')}-${Date.now().toString().slice(-5)}`;
+    const order = { orderNumber, buyer, payment, coupon: coupon || null, items: cart, subtotal, shipping, discount, total, createdAt: new Date().toISOString() };
     const orderLines = cart.map(item => {
       const product = PRODUCTS.find(candidate => candidate.id === item.id);
       return product ? `• [#${product.sku}] ${product.name} / ${item.shape} / ไซซ์ ${item.size} × ${item.qty} = ${money(product.price * item.qty)} บาท` : '';
     }).filter(Boolean);
     const orderMessage = [
       'สวัสดีค่ะ ขอแจ้งคำสั่งซื้อจากเว็บไซต์ Wing Meow Nails',
+      `เลขที่คำสั่งซื้อ: ${orderNumber}`,
       `ชื่อ: ${buyer.name}`,
       `เบอร์โทร: ${buyer.phone}`,
       `ที่อยู่: ${buyer.address}`,

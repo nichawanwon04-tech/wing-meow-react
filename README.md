@@ -50,13 +50,20 @@ git push -u origin main
 - Product detail, image gallery, shape, size, and quantity selection
 - Favorites and cart saved in local storage
 - Checkout form, shipping calculation, payment selection, and demo discount codes
-- Optional LINE OA link and LIFF initialization
+- LINE LIFF order messages with a LINE Messaging API receipt reply
 
 ## LINE setup
 
-Copy `.env.example` to `.env` and set `VITE_LINE_OA_URL` to the shop's LINE OA add-friend link. Set `VITE_LIFF_ID` after creating a LIFF app and deploying this site to an HTTPS URL. Never put a Messaging API channel secret or access token in this frontend project; those belong on a server.
+The checkout sends an order message through LIFF when opened from the shop's LINE chat. The Vercel function at `/api/line/webhook` verifies incoming LINE webhook signatures and replies with an order receipt summary.
 
-Orders currently stay in the customer's browser as a front-end demo. To receive real orders, connect the checkout to a backend or a protected server endpoint.
+1. Enable Messaging API for the LINE OA and choose the `WING-MEOW NAILS` provider, the same provider used by the LINE Login/LIFF channel.
+2. In the LINE Developers Messaging API channel, set the webhook URL to `https://wing-meow-react.vercel.app/api/line/webhook` and enable **Use webhook**. Enable Chat for the OA, and turn off OA Manager auto-replies if they would send duplicate responses.
+3. Copy the Messaging API channel's channel access token and channel secret into Vercel Project Settings → Environment Variables as `LINE_CHANNEL_ACCESS_TOKEN` and `LINE_CHANNEL_SECRET`. These are server-only secrets; never add them to a `VITE_` variable or commit them.
+4. Publish the LINE Login channel when ready for customers. While its status is Developing, only Admin/Tester LINE accounts can use the LIFF app.
+5. Add the LIFF URL `https://liff.line.me/2013155559-IWrXvoJi` to the OA rich menu so customers open the shop from the OA chat. `liff.sendMessages()` sends into the chat where the LIFF app was launched.
+6. Deploy the latest code to Vercel and use the Messaging API **Verify** button to confirm the webhook endpoint.
+
+The LINE response is an order receipt/summary, not a tax invoice. The order is also saved in the customer's browser; persistent order management still needs a database/backend.
 
 ## Sample discount codes
 
