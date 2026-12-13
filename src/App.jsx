@@ -168,6 +168,7 @@ export default function App() {
   const [liffReady, setLiffReady] = useState(false);
   const [liffError, setLiffError] = useState('');
   const [orderSentViaLiff, setOrderSentViaLiff] = useState(false);
+  const [desktopManualLine, setDesktopManualLine] = useState(false);
   const liffClient = useRef(null);
 
   useEffect(() => localStorage.setItem('wm-favorites', JSON.stringify(favorites)), [favorites]);
@@ -273,8 +274,10 @@ export default function App() {
     } catch {
       // If LIFF messaging isn't available in this chat, use the OA chat link below.
     }
+    const isMobileDevice = /Android|iPhone|iPad|iPod/i.test(navigator.userAgent);
     setOrderSentViaLiff(sentViaLiff);
-    if (!sentViaLiff) window.location.assign(lineOrderUrl);
+    setDesktopManualLine(!sentViaLiff && !isMobileDevice);
+    if (!sentViaLiff && isMobileDevice) window.location.assign(lineOrderUrl);
     setCart([]);
     setCoupon('');
     setCouponInput('');
@@ -290,6 +293,16 @@ export default function App() {
     if (!orderMessage) { showToast('ไม่พบข้อความคำสั่งซื้อ'); return; }
     const lineOrderUrl = `https://line.me/R/oaMessage/${encodeURIComponent(LINE_OA_ID)}/?${encodeURIComponent(orderMessage)}`;
     window.location.assign(lineOrderUrl);
+  }
+  async function copyLastOrderMessage() {
+    const orderMessage = localStorage.getItem('wm-last-order-message');
+    if (!orderMessage) { showToast('ไม่พบข้อความคำสั่งซื้อ'); return; }
+    try {
+      await navigator.clipboard.writeText(orderMessage);
+      showToast('คัดลอกแล้ว เปิด LINE ค้นหา @447lyzai แล้ววางข้อความได้เลย');
+    } catch {
+      showToast('คัดลอกไม่ได้ กรุณาเปิดเว็บไซต์นี้บน HTTPS แล้วลองใหม่');
+    }
   }
   function startSearch() { setReturnPage(page === 'detail' ? returnPage : page); setSearchQuery(''); setPage('search'); }
   function startLineLogin() { if (!liffClient.current || !liffReady) { showToast('ตั้งค่า LIFF ID และเปิดเว็บผ่าน HTTPS ก่อน'); return; } if (!liffClient.current.isLoggedIn()) liffClient.current.login(); }
@@ -319,7 +332,7 @@ export default function App() {
       {page === 'search' && <SearchPage query={searchQuery} setQuery={setSearchQuery} products={filteredProducts} favorites={favorites} onFavorite={toggleFavorite} onOpen={product => openDetail(product, 'search')} onBack={() => setPage(returnPage === 'search' ? 'home' : returnPage)} />}
       {page === 'reviews' && <SimplePage title="รีวิว & สะสมแต้ม" onBack={() => navigate('home')} text="เร็ว ๆ นี้" />}
       {page === 'account' && <SimplePage title="บัญชีของฉัน" onBack={() => navigate('home')} text={liffReady ? 'เชื่อมต่อ LINE แล้ว' : liffError || (LIFF_ID ? 'เข้าสู่ระบบผ่าน LINE' : 'ตั้งค่า LIFF ID แล้วเปิดเว็บผ่าน HTTPS เพื่อใช้งาน LINE Login')} actionLabel={LIFF_ID ? 'เข้าสู่ระบบด้วย LINE' : ''} onAction={startLineLogin} />}
-      {page === 'success' && <SimplePage title="ส่งคำสั่งซื้อทาง LINE" onBack={() => navigate('home')} text={orderSentViaLiff ? 'ส่งรายละเอียดคำสั่งซื้อเข้าแชต LINE นี้แล้ว' : 'เปิดแชต LINE พร้อมข้อความคำสั่งซื้อแล้ว กรุณาตรวจสอบและกดส่งข้อความให้ร้านค้า'} actionLabel={orderSentViaLiff ? '' : 'เปิด LINE อีกครั้ง'} onAction={openLastOrderInLine} />}
+      {page === 'success' && <SimplePage title={orderSentViaLiff ? 'ส่งคำสั่งซื้อทาง LINE แล้ว' : desktopManualLine ? 'เตรียมข้อความคำสั่งซื้อแล้ว' : 'ส่งคำสั่งซื้อทาง LINE'} onBack={() => navigate('home')} text={orderSentViaLiff ? 'ส่งรายละเอียดออเดอร์เข้าแชต LINE นี้แล้ว รอข้อความตอบรับจากร้านค้าได้เลย' : desktopManualLine ? 'LINE บนคอมไม่รองรับการเปิดแชตจากลิงก์ ให้คัดลอกข้อความ แล้วเปิด LINE ค้นหา @447lyzai เพื่อวางและส่งออเดอร์ หรือเปิดร้านผ่าน LIFF บนมือถือ' : 'เปิดแชต LINE พร้อมข้อความคำสั่งซื้อแล้ว กรุณาตรวจสอบและกดส่งข้อความให้ร้านค้า'} actionLabel={orderSentViaLiff ? '' : desktopManualLine ? 'คัดลอกข้อความออเดอร์' : 'เปิด LINE อีกครั้ง'} onAction={desktopManualLine ? copyLastOrderMessage : openLastOrderInLine} />}
 
       <div className="bottom-spacer" />
       <BottomNav active={activeNav} cartCount={cartCount} favoriteCount={favorites.length} onNavigate={navigate} />
