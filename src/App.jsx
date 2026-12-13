@@ -1,7 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 
 const LINE_OA_URL = import.meta.env.VITE_LINE_OA_URL || '';
-const LIFF_ID = import.meta.env.VITE_LIFF_ID || '';
+const LINE_OA_ID = import.meta.env.VITE_LINE_OA_ID || '@447lyzai';
+const LIFF_ID = import.meta.env.VITE_LIFF_ID || '2013155559-IWrXvoJi';
 const SHIPPING_FEE = 40;
 
 const PRODUCTS = [
@@ -65,10 +66,10 @@ function ProductCard({ product, favorite, onFavorite, onOpen, removable = false 
           {product.oldPrice && <span className="sale-badge">SALE</span>}
         </span>
         <span className="product-meta"><span className="sku">#{product.sku}</span> <span>{product.name}</span></span>
-        <strong className="product-price">฿{money(product.price)}</strong>
+        <strong className="product-price"><span>฿{money(product.price)}</span>{product.oldPrice && <del>฿{money(product.oldPrice)}</del>}</strong>
       </button>
-      <button className={`favorite-button ${removable ? 'remove' : ''}`} aria-label={removable ? 'เอาออกจากรายการโปรด' : favorite ? 'นำออกจากรายการโปรด' : 'เพิ่มในรายการโปรด'} onClick={() => onFavorite(product.id)}>
-        {removable ? '×' : '♡'}
+      <button className={`favorite-button ${favorite ? 'active' : ''} ${removable ? 'remove' : ''}`} aria-label={removable ? 'เอาออกจากรายการโปรด' : favorite ? 'นำออกจากรายการโปรด' : 'เพิ่มในรายการโปรด'} onClick={() => onFavorite(product.id)}>
+        {removable ? '×' : favorite ? '♥' : '♡'}
       </button>
     </article>
   );
@@ -166,6 +167,7 @@ export default function App() {
   const [payment, setPayment] = useState('transfer');
   const [liffReady, setLiffReady] = useState(false);
   const [liffError, setLiffError] = useState('');
+  const [orderSentViaLiff, setOrderSentViaLiff] = useState(false);
   const liffClient = useRef(null);
 
   useEffect(() => localStorage.setItem('wm-favorites', JSON.stringify(favorites)), [favorites]);
@@ -231,10 +233,46 @@ export default function App() {
     setCouponInput(code);
     setCouponMessage(code ? `ใช้โค้ด ${code} แล้ว` : 'ยกเลิกโค้ดส่วนลดแล้ว');
   }
-  function submitOrder(event) {
+  async function submitOrder(event) {
     event.preventDefault();
     const order = { buyer, payment, coupon: coupon || null, items: cart, subtotal, shipping, discount, total, createdAt: new Date().toISOString() };
+    const orderLines = cart.map(item => {
+      const product = PRODUCTS.find(candidate => candidate.id === item.id);
+      return product ? `• [#${product.sku}] ${product.name} / ${item.shape} / ไซซ์ ${item.size} × ${item.qty} = ${money(product.price * item.qty)} บาท` : '';
+    }).filter(Boolean);
+    const orderMessage = [
+      'สวัสดีค่ะ ขอแจ้งคำสั่งซื้อจากเว็บไซต์ Wing Meow Nails',
+      `ชื่อ: ${buyer.name}`,
+      `เบอร์โทร: ${buyer.phone}`,
+      `ที่อยู่: ${buyer.address}`,
+      '',
+      'รายการสินค้า:',
+      ...orderLines,
+      '',
+      `ยอดสินค้า: ${money(subtotal)} บาท`,
+      `ค่าจัดส่ง: ${money(shipping)} บาท`,
+      `ส่วนลด: ${money(discount)} บาท`,
+      `ยอดรวม: ${money(total)} บาท`,
+      `ชำระโดย: ${payment === 'transfer' ? 'โอนเงิน' : 'พร้อมเพย์'}`,
+      coupon ? `โค้ดส่วนลด: ${coupon}` : '',
+      '',
+      'รบกวนตรวจสอบคำสั่งซื้อค่ะ',
+    ].filter(Boolean).join('\n');
+    localStorage.setItem('wm-last-order-message', orderMessage);
     localStorage.setItem('wm-last-order', JSON.stringify(order));
+    const lineOrderUrl = `https://line.me/R/oaMessage/${encodeURIComponent(LINE_OA_ID)}/?${encodeURIComponent(orderMessage)}`;
+    let sentViaLiff = false;
+    try {
+      const liff = liffClient.current;
+      if (liffReady && liff?.isInClient() && typeof liff.sendMessages === 'function') {
+        await liff.sendMessages([{ type: 'text', text: orderMessage }]);
+        sentViaLiff = true;
+      }
+    } catch {
+      // If LIFF messaging isn't available in this chat, use the OA chat link below.
+    }
+    setOrderSentViaLiff(sentViaLiff);
+    if (!sentViaLiff) window.open(lineOrderUrl, '_blank', 'noopener,noreferrer');
     setCart([]);
     setCoupon('');
     setCouponInput('');
@@ -244,6 +282,12 @@ export default function App() {
   function openLine() {
     if (LINE_OA_URL) window.open(LINE_OA_URL, '_blank', 'noopener,noreferrer');
     else showToast('ตั้งค่า VITE_LINE_OA_URL ก่อนใช้งาน');
+  }
+  function openLastOrderInLine() {
+    const orderMessage = localStorage.getItem('wm-last-order-message');
+    if (!orderMessage) { showToast('ไม่พบข้อความคำสั่งซื้อ'); return; }
+    const lineOrderUrl = `https://line.me/R/oaMessage/${encodeURIComponent(LINE_OA_ID)}/?${encodeURIComponent(orderMessage)}`;
+    window.open(lineOrderUrl, '_blank', 'noopener,noreferrer');
   }
   function startSearch() { setReturnPage(page === 'detail' ? returnPage : page); setSearchQuery(''); setPage('search'); }
   function startLineLogin() { if (!liffClient.current || !liffReady) { showToast('ตั้งค่า LIFF ID และเปิดเว็บผ่าน HTTPS ก่อน'); return; } if (!liffClient.current.isLoggedIn()) liffClient.current.login(); }
@@ -273,7 +317,7 @@ export default function App() {
       {page === 'search' && <SearchPage query={searchQuery} setQuery={setSearchQuery} products={filteredProducts} favorites={favorites} onFavorite={toggleFavorite} onOpen={product => openDetail(product, 'search')} onBack={() => setPage(returnPage === 'search' ? 'home' : returnPage)} />}
       {page === 'reviews' && <SimplePage title="รีวิว & สะสมแต้ม" onBack={() => navigate('home')} text="เร็ว ๆ นี้" />}
       {page === 'account' && <SimplePage title="บัญชีของฉัน" onBack={() => navigate('home')} text={liffReady ? 'เชื่อมต่อ LINE แล้ว' : liffError || (LIFF_ID ? 'เข้าสู่ระบบผ่าน LINE' : 'ตั้งค่า LIFF ID แล้วเปิดเว็บผ่าน HTTPS เพื่อใช้งาน LINE Login')} actionLabel={LIFF_ID ? 'เข้าสู่ระบบด้วย LINE' : ''} onAction={startLineLogin} />}
-      {page === 'success' && <SimplePage title="รับข้อมูลคำสั่งซื้อแล้ว" onBack={() => navigate('home')} text="หน้าร้านตัวอย่างบันทึกข้อมูลไว้ในเบราว์เซอร์นี้ ยังไม่ได้ส่งคำสั่งซื้อให้ร้านค้า" />}
+      {page === 'success' && <SimplePage title="ส่งคำสั่งซื้อทาง LINE" onBack={() => navigate('home')} text={orderSentViaLiff ? 'ส่งรายละเอียดคำสั่งซื้อเข้าแชต LINE นี้แล้ว' : 'เปิดแชต LINE พร้อมข้อความคำสั่งซื้อแล้ว กรุณาตรวจสอบและกดส่งข้อความให้ร้านค้า'} actionLabel={orderSentViaLiff ? '' : 'เปิด LINE อีกครั้ง'} onAction={openLastOrderInLine} />}
 
       <div className="bottom-spacer" />
       <BottomNav active={activeNav} cartCount={cartCount} favoriteCount={favorites.length} onNavigate={navigate} />
@@ -315,7 +359,7 @@ function ProductDetail({ product, image, onImage, favorite, onFavorite, shape, s
         <div className="quantity-picker"><button onClick={() => setQuantity(value => Math.max(1, value - 1))}>−</button><span>{quantity}</span><button onClick={() => setQuantity(value => value + 1)}>+</button></div>
         </div>
       </div>
-      <div className="detail-actions"><button className="add-cart-button" onClick={onAdd}>▣ &nbsp; เพิ่มลงตะกร้า</button><button className="detail-favorite" onClick={onFavorite} aria-label={favorite ? 'นำออกจากรายการโปรด' : 'เพิ่มในรายการโปรด'}>♡</button></div>
+      <div className="detail-actions"><button className="add-cart-button" onClick={onAdd}>▣ &nbsp; เพิ่มลงตะกร้า</button><button className={`detail-favorite ${favorite ? 'active' : ''}`} onClick={onFavorite} aria-label={favorite ? 'นำออกจากรายการโปรด' : 'เพิ่มในรายการโปรด'}>{favorite ? '♥' : '♡'}</button></div>
     </section>
   );
 }
