@@ -45,7 +45,7 @@ git push -u origin main
 ## Features
 
 - Responsive layouts for mobile, tablet, and desktop screens
-- Scrollable product categories and category filtering
+-   Scrollable product categories and category filtering
 - Search by product name or SKU
 - Product detail, image gallery, shape, size, and quantity selection
 - Favorites and cart saved in local storage
