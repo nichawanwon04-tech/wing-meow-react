@@ -272,7 +272,7 @@ export default function App() {
       // If LIFF messaging isn't available in this chat, use the OA chat link below.
     }
     setOrderSentViaLiff(sentViaLiff);
-    if (!sentViaLiff) window.open(lineOrderUrl, '_blank', 'noopener,noreferrer');
+    if (!sentViaLiff) window.location.assign(lineOrderUrl);
     setCart([]);
     setCoupon('');
     setCouponInput('');
@@ -287,7 +287,7 @@ export default function App() {
     const orderMessage = localStorage.getItem('wm-last-order-message');
     if (!orderMessage) { showToast('ไม่พบข้อความคำสั่งซื้อ'); return; }
     const lineOrderUrl = `https://line.me/R/oaMessage/${encodeURIComponent(LINE_OA_ID)}/?${encodeURIComponent(orderMessage)}`;
-    window.open(lineOrderUrl, '_blank', 'noopener,noreferrer');
+    window.location.assign(lineOrderUrl);
   }
   function startSearch() { setReturnPage(page === 'detail' ? returnPage : page); setSearchQuery(''); setPage('search'); }
   function startLineLogin() { if (!liffClient.current || !liffReady) { showToast('ตั้งค่า LIFF ID และเปิดเว็บผ่าน HTTPS ก่อน'); return; } if (!liffClient.current.isLoggedIn()) liffClient.current.login(); }
