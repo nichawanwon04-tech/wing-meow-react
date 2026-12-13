@@ -35,10 +35,16 @@ async function replyToOrder(replyToken, orderMessage, accessToken) {
     .replace(/\nรบกวนตรวจสอบคำสั่งซื้อค่ะ\s*$/u, '')
     .trim();
   const receipt = [
-    '✅ ได้รับคำสั่งซื้อแล้วค่ะ นี่คือใบสรุปคำสั่งซื้อของคุณ',
+    '✅ รับคำสั่งซื้อแล้วค่ะ กรุณาชำระเงินเพื่อให้ร้านจัดคิว',
     orderDetails,
-    'สถานะ: รอร้านตรวจสอบและยืนยันคำสั่งซื้อในแชตนี้ค่ะ',
+    'สถานะ: รอชำระเงิน',
+    'หลังโอนเงินแล้ว กรุณากลับไปหน้าออเดอร์บนเว็บไซต์เพื่อแนบสลิป ร้านจะตรวจสอบและส่งใบยืนยันพร้อมเลขคิวให้ทาง LINE ค่ะ',
   ].join('\n\n').slice(0, 4900);
+  const messages = [{ type: 'text', text: receipt }];
+  const qrUrl = process.env.PROMPTPAY_QR_PUBLIC_URL;
+  if (qrUrl && /^https:\/\//i.test(qrUrl)) {
+    messages.push({ type: 'image', originalContentUrl: qrUrl, previewImageUrl: qrUrl });
+  }
 
   const response = await fetch('https://api.line.me/v2/bot/message/reply', {
     method: 'POST',
@@ -48,7 +54,7 @@ async function replyToOrder(replyToken, orderMessage, accessToken) {
     },
     body: JSON.stringify({
       replyToken,
-      messages: [{ type: 'text', text: receipt }],
+      messages,
     }),
   });
 

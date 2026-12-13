@@ -3,6 +3,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 const LINE_OA_URL = import.meta.env.VITE_LINE_OA_URL || '';
 const LINE_OA_ID = import.meta.env.VITE_LINE_OA_ID || '@447lyzai';
 const LIFF_ID = import.meta.env.VITE_LIFF_ID || '2013155559-IWrXvoJi';
+const PROMPTPAY_QR_URL = import.meta.env.VITE_PROMPTPAY_QR_URL || '';
 const SHIPPING_FEE = 40;
 
 const PRODUCTS = [
@@ -168,7 +169,12 @@ export default function App() {
   const [liffReady, setLiffReady] = useState(false);
   const [liffError, setLiffError] = useState('');
   const [orderSentViaLiff, setOrderSentViaLiff] = useState(false);
-  const [desktopManualLine, setDesktopManualLine] = useState(false);
+  const [currentOrder, setCurrentOrder] = useState(() => readStorage('wm-last-order', null));
+  const [orderBusy, setOrderBusy] = useState(false);
+  const [slipBusy, setSlipBusy] = useState(false);
+  const [slipFile, setSlipFile] = useState(null);
+  const [orderError, setOrderError] = useState('');
+  const [orderStatus, setOrderStatus] = useState('');
   const liffClient = useRef(null);
 
   useEffect(() => localStorage.setItem('wm-favorites', JSON.stringify(favorites)), [favorites]);
@@ -236,6 +242,9 @@ export default function App() {
   }
   async function submitOrder(event) {
     event.preventDefault();
+    if (orderBusy) return;
+    setOrderBusy(true);
+    setOrderError('');
     const orderNumber = `WM-${new Date().toISOString().slice(0, 10).replaceAll('-', '')}-${Date.now().toString().slice(-5)}`;
     const order = { orderNumber, buyer, payment, coupon: coupon || null, items: cart, subtotal, shipping, discount, total, createdAt: new Date().toISOString() };
     const orderLines = cart.map(item => {
@@ -261,28 +270,45 @@ export default function App() {
       '',
       'รบกวนตรวจสอบคำสั่งซื้อค่ะ',
     ].filter(Boolean).join('\n');
+    let sentViaLiff = false;
+    try {
+      const liff = liffClient.current;
+      if (liff?.isLoggedIn?.()) {
+        const profile = await liff.getProfile();
+        order.lineUserId = profile.userId;
+      }
+    } catch { /* LINE profile is optional for placing an order. */ }
+    try {
+      const saved = await fetch('/api/orders', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: 'create', order }),
+      });
+      const result = await saved.json();
+      if (!saved.ok || !result.ok) throw new Error(result.error || 'บันทึกคำสั่งซื้อไม่สำเร็จ');
+    } catch (error) {
+      setOrderError(error.message || 'บันทึกคำสั่งซื้อไม่สำเร็จ กรุณาลองใหม่');
+      setOrderBusy(false);
+      return;
+    }
     localStorage.setItem('wm-last-order-message', orderMessage);
     localStorage.setItem('wm-last-order', JSON.stringify(order));
-    const lineOrderUrl = `https://line.me/R/oaMessage/${encodeURIComponent(LINE_OA_ID)}/?${encodeURIComponent(orderMessage)}`;
-    let sentViaLiff = false;
+    setCurrentOrder(order);
+    setOrderStatus('รอชำระเงิน');
     try {
       const liff = liffClient.current;
       if (liffReady && liff?.isInClient() && typeof liff.sendMessages === 'function') {
         await liff.sendMessages([{ type: 'text', text: orderMessage }]);
         sentViaLiff = true;
       }
-    } catch {
-      // If LIFF messaging isn't available in this chat, use the OA chat link below.
-    }
-    const isMobileDevice = /Android|iPhone|iPad|iPod/i.test(navigator.userAgent);
+    } catch { /* The order is already recorded; LINE sending is optional. */ }
     setOrderSentViaLiff(sentViaLiff);
-    setDesktopManualLine(!sentViaLiff && !isMobileDevice);
-    if (!sentViaLiff && isMobileDevice) window.location.assign(lineOrderUrl);
     setCart([]);
     setCoupon('');
     setCouponInput('');
     localStorage.removeItem('wm-coupon');
     setPage('success');
+    setOrderBusy(false);
   }
   function openLine() {
     if (LINE_OA_URL) window.open(LINE_OA_URL, '_blank', 'noopener,noreferrer');
@@ -303,6 +329,44 @@ export default function App() {
     } catch {
       showToast('คัดลอกไม่ได้ กรุณาเปิดเว็บไซต์นี้บน HTTPS แล้วลองใหม่');
     }
+  }
+  async function uploadPaymentSlip() {
+    if (!currentOrder || !slipFile || slipBusy) return;
+    setSlipBusy(true);
+    setOrderError('');
+    try {
+      const base64 = await new Promise((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => resolve(String(reader.result).split(',')[1]);
+        reader.onerror = reject;
+        reader.readAsDataURL(slipFile);
+      });
+      const response = await fetch('/api/orders', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: 'upload-slip', orderNumber: currentOrder.orderNumber, phone: currentOrder.buyer.phone, fileName: slipFile.name, mimeType: slipFile.type, base64 }),
+      });
+      const result = await response.json();
+      if (!response.ok || !result.ok) throw new Error(result.error || 'ส่งสลิปไม่สำเร็จ');
+      setOrderStatus(result.status);
+      setSlipFile(null);
+      showToast('ส่งสลิปให้ร้านตรวจสอบแล้ว');
+    } catch (error) { setOrderError(error.message || 'ส่งสลิปไม่สำเร็จ กรุณาลองใหม่'); }
+    finally { setSlipBusy(false); }
+  }
+  async function refreshOrderStatus() {
+    if (!currentOrder) return;
+    setOrderError('');
+    try {
+      const response = await fetch('/api/orders', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: 'status', orderNumber: currentOrder.orderNumber, phone: currentOrder.buyer.phone }),
+      });
+      const result = await response.json();
+      if (!response.ok || !result.ok) throw new Error(result.error || 'ตรวจสอบสถานะไม่สำเร็จ');
+      setCurrentOrder(result.order);
+      localStorage.setItem('wm-last-order', JSON.stringify(result.order));
+      setOrderStatus(result.order.status);
+    } catch (error) { setOrderError(error.message || 'ตรวจสอบสถานะไม่สำเร็จ'); }
   }
   function startSearch() { setReturnPage(page === 'detail' ? returnPage : page); setSearchQuery(''); setPage('search'); }
   function startLineLogin() { if (!liffClient.current || !liffReady) { showToast('ตั้งค่า LIFF ID และเปิดเว็บผ่าน HTTPS ก่อน'); return; } if (!liffClient.current.isLoggedIn()) liffClient.current.login(); }
@@ -328,11 +392,11 @@ export default function App() {
       </>}
 
       {page === 'cart' && <CartPage cart={cart} onBack={() => navigate('home')} onSearch={startSearch} onChange={changeCart} onRemove={removeCart} onCheckout={() => setPage('checkout')} subtotal={subtotal} shipping={shipping} />}
-      {page === 'checkout' && <CheckoutPage cart={cart} buyer={buyer} setBuyer={setBuyer} payment={payment} setPayment={setPayment} coupon={coupon} couponInput={couponInput} setCouponInput={setCouponInput} couponMessage={couponMessage} onApplyCoupon={applyCoupon} subtotal={subtotal} shipping={shipping} discount={discount} total={total} onBack={() => setPage('cart')} onSubmit={submitOrder} />}
+      {page === 'checkout' && <CheckoutPage cart={cart} buyer={buyer} setBuyer={setBuyer} payment={payment} setPayment={setPayment} coupon={coupon} couponInput={couponInput} setCouponInput={setCouponInput} couponMessage={couponMessage} onApplyCoupon={applyCoupon} subtotal={subtotal} shipping={shipping} discount={discount} total={total} onBack={() => setPage('cart')} onSubmit={submitOrder} busy={orderBusy} error={orderError} />}
       {page === 'search' && <SearchPage query={searchQuery} setQuery={setSearchQuery} products={filteredProducts} favorites={favorites} onFavorite={toggleFavorite} onOpen={product => openDetail(product, 'search')} onBack={() => setPage(returnPage === 'search' ? 'home' : returnPage)} />}
       {page === 'reviews' && <SimplePage title="รีวิว & สะสมแต้ม" onBack={() => navigate('home')} text="เร็ว ๆ นี้" />}
       {page === 'account' && <SimplePage title="บัญชีของฉัน" onBack={() => navigate('home')} text={liffReady ? 'เชื่อมต่อ LINE แล้ว' : liffError || (LIFF_ID ? 'เข้าสู่ระบบผ่าน LINE' : 'ตั้งค่า LIFF ID แล้วเปิดเว็บผ่าน HTTPS เพื่อใช้งาน LINE Login')} actionLabel={LIFF_ID ? 'เข้าสู่ระบบด้วย LINE' : ''} onAction={startLineLogin} />}
-      {page === 'success' && <SimplePage title={orderSentViaLiff ? 'ส่งคำสั่งซื้อทาง LINE แล้ว' : desktopManualLine ? 'เตรียมข้อความคำสั่งซื้อแล้ว' : 'ส่งคำสั่งซื้อทาง LINE'} onBack={() => navigate('home')} text={orderSentViaLiff ? 'ส่งรายละเอียดออเดอร์เข้าแชต LINE นี้แล้ว รอข้อความตอบรับจากร้านค้าได้เลย' : desktopManualLine ? 'LINE บนคอมไม่รองรับการเปิดแชตจากลิงก์ ให้คัดลอกข้อความ แล้วเปิด LINE ค้นหา @447lyzai เพื่อวางและส่งออเดอร์ หรือเปิดร้านผ่าน LIFF บนมือถือ' : 'เปิดแชต LINE พร้อมข้อความคำสั่งซื้อแล้ว กรุณาตรวจสอบและกดส่งข้อความให้ร้านค้า'} actionLabel={orderSentViaLiff ? '' : desktopManualLine ? 'คัดลอกข้อความออเดอร์' : 'เปิด LINE อีกครั้ง'} onAction={desktopManualLine ? copyLastOrderMessage : openLastOrderInLine} />}
+      {page === 'success' && <OrderSuccessPage order={currentOrder} status={orderStatus || currentOrder?.status || 'รอชำระเงิน'} qrUrl={PROMPTPAY_QR_URL} slipFile={slipFile} setSlipFile={setSlipFile} onUploadSlip={uploadPaymentSlip} onRefresh={refreshOrderStatus} busy={slipBusy} error={orderError} sentViaLiff={orderSentViaLiff} onBack={() => navigate('home')} />}
 
       <div className="bottom-spacer" />
       <BottomNav active={activeNav} cartCount={cartCount} favoriteCount={favorites.length} onNavigate={navigate} />
@@ -394,7 +458,7 @@ function CartPage({ cart, onBack, onSearch, onChange, onRemove, onCheckout, subt
   );
 }
 
-function CheckoutPage({ cart, buyer, setBuyer, payment, setPayment, coupon, couponInput, setCouponInput, couponMessage, onApplyCoupon, subtotal, shipping, discount, total, onBack, onSubmit }) {
+function CheckoutPage({ cart, buyer, setBuyer, payment, setPayment, coupon, couponInput, setCouponInput, couponMessage, onApplyCoupon, subtotal, shipping, discount, total, onBack, onSubmit, busy, error }) {
   return (
     <section className="checkout-page">
       <PageHeader title="ยืนยันคำสั่งซื้อ" onBack={onBack} onSearch={() => {}} />
@@ -420,9 +484,41 @@ function CheckoutPage({ cart, buyer, setBuyer, payment, setPayment, coupon, coup
           </div>
           <h2 className="cart-heading">วิธีการชำระเงิน</h2>
           <div className="payment-picker">{[['transfer', 'โอนเงิน'], ['promptpay', 'พร้อมเพย์']].map(([value, label]) => <label key={value} className={payment === value ? 'chosen' : ''}><input type="radio" name="payment" value={value} checked={payment === value} onChange={() => setPayment(value)} /> {label}</label>)}</div>
-          <button className="primary-button confirm-order" type="submit">ยืนยันคำสั่งซื้อ</button>
+          {error && <p className="order-error" role="alert">{error}</p>}
+          <button className="primary-button confirm-order" type="submit" disabled={busy}>{busy ? 'กำลังบันทึกคำสั่งซื้อ…' : 'ยืนยันคำสั่งซื้อ'}</button>
         </aside>
       </form>
+    </section>
+  );
+}
+
+function OrderSuccessPage({ order, status, qrUrl, slipFile, setSlipFile, onUploadSlip, onRefresh, busy, error, sentViaLiff, onBack }) {
+  if (!order) return <SimplePage title="คำสั่งซื้อ" onBack={onBack} text="ไม่พบรายละเอียดคำสั่งซื้อนี้" />;
+  const paid = status === 'ชำระแล้ว';
+  const awaitingCheck = status === 'รอตรวจสอบการชำระ';
+  const items = order.items.map(item => {
+    const product = PRODUCTS.find(candidate => candidate.id === item.id);
+    return product ? `${product.name} × ${item.qty} (${item.shape}, ไซซ์ ${item.size})` : item.id;
+  });
+  return (
+    <section className="simple-page order-success-page">
+      <PageHeader title="สั่งซื้อสำเร็จ" onBack={onBack} onSearch={() => {}} />
+      <div className="order-receipt">
+        <div className={`payment-status ${paid ? 'paid' : ''}`}>{paid ? '✓ ชำระเงินแล้ว' : awaitingCheck ? '◷ ร้านกำลังตรวจสอบสลิป' : '◷ กรุณาชำระเงิน'}</div>
+        <h1>ขอบคุณที่สั่งซื้อค่ะ</h1>
+        <p className="order-number">เลขที่คำสั่งซื้อ <strong>{order.orderNumber}</strong></p>
+        {sentViaLiff && <p className="line-confirm-note">ส่งรายละเอียดออเดอร์เข้าแชต LINE แล้วค่ะ</p>}
+        <div className="receipt-lines">{items.map((item, index) => <p key={index}>{item}</p>)}<p>ยอดสินค้า <b>{money(order.subtotal)} บาท</b></p><p>ค่าจัดส่ง <b>{money(order.shipping)} บาท</b></p>{Number(order.discount) > 0 && <p>ส่วนลด <b>−{money(order.discount)} บาท</b></p>}<p className="receipt-total">ยอดชำระ <strong>{money(order.total)} บาท</strong></p></div>
+        {paid ? <div className="queue-confirmation">ยืนยันการชำระแล้ว · คิวที่ <strong>{order.queueNumber || 'ร้านกำลังจัดคิวให้'}</strong></div> : <>
+          <h2>ชำระผ่าน {order.payment === 'promptpay' ? 'พร้อมเพย์' : 'การโอนเงิน'}</h2>
+          {qrUrl ? <img className="payment-qr" src={qrUrl} alt="QR code สำหรับชำระเงิน" /> : <div className="qr-placeholder">ร้านกำลังตั้งค่าภาพ QR รับชำระเงิน</div>}
+          <p className="payment-instruction">โอนยอด <strong>{money(order.total)} บาท</strong> แล้วแนบสลิปด้านล่างค่ะ</p>
+          {awaitingCheck ? <p className="slip-received">ได้รับสลิปแล้ว ร้านกำลังตรวจสอบรายการชำระเงิน</p> : <div className="slip-upload"><label htmlFor="payment-slip">เลือกรูปสลิป (JPG, PNG, WEBP หรือ PDF ไม่เกิน 3 MB)</label><input id="payment-slip" type="file" accept="image/jpeg,image/png,image/webp,application/pdf" onChange={event => { const file = event.target.files?.[0] || null; if (file && file.size > 3 * 1024 * 1024) { setSlipFile(null); event.target.value = ''; } else setSlipFile(file); }} /><button className="primary-button" type="button" disabled={!slipFile || busy} onClick={onUploadSlip}>{busy ? 'กำลังส่งสลิป…' : 'ส่งสลิปให้ร้านตรวจสอบ'}</button></div>}
+        </>}
+        {error && <p className="order-error" role="alert">{error}</p>}
+        <button className="refresh-order" type="button" onClick={onRefresh}>ตรวจสอบสถานะ / คิวล่าสุด</button>
+        <p className="order-privacy-note">ใช้เลขออเดอร์และเบอร์โทรที่สั่งซื้อเพื่อตรวจสถานะค่ะ</p>
+      </div>
     </section>
   );
 }
